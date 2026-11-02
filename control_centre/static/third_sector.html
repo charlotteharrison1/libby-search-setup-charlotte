@@ -41,8 +41,8 @@
   #terms-list { margin: 6px 0 0; padding-left: 22px; font-size: 13px; columns: 2; }
   #terms-list li.done { color: var(--neon); } #terms-list small { color: var(--muted); margin-left: 6px; }
   .diff-add { color: var(--neon); } .diff-del { color: var(--red); }
-  #cmpOut pre { font-family: var(--font-mono); font-size: 12px; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; white-space: pre-wrap; }
-  #cmpOut ul { columns: 2; margin: 4px 0; } #cmpOut h3 { font-size: 13px; margin: 12px 0 2px; }
+  #cmpOut pre, #filtOut pre { font-family: var(--font-mono); font-size: 12px; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; white-space: pre-wrap; }
+  #cmpOut ul { columns: 2; margin: 4px 0; } #cmpOut h3, #filtOut h3 { font-size: 13px; margin: 12px 0 2px; }
   .topic-block { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
   #saveMsg.err { color: var(--red); white-space: pre-wrap; } #saveMsg.ok { color: var(--neon); }
   .table-wrap { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
@@ -80,6 +80,15 @@
     <button data-a="ts_pull">5 · Pull</button>
     <button data-a="ts_collect">6 · Collect groups (no AI)</button>
     <button id="killBtn" class="danger" disabled>Stop</button>
+  </div>
+  <div class="row">
+    <span class="hint">AI filter:</span>
+    <button data-a="ts_s1_new" title="Starts a new stage-1 version (snapshots the current prompt) and judges ALL groups. Use after editing the prompt, or for a deliberate repeat run.">7 · Stage 1 — NEW version</button>
+    <button data-a="ts_s1_continue" title="Adds to the latest stage-1 version, judging only groups it hasn't covered (new groups, failures). Refuses if the prompt changed since that version began.">7 · Stage 1 — continue latest</button>
+    <button data-a="ts_s2_new" title="New stage-2 version over stage-1 'Unsure' groups that have sampled posts (data/posts/&lt;slug&gt;_posts.csv)">8 · Stage 2 — NEW version</button>
+    <button data-a="ts_s2_continue">8 · Stage 2 — continue latest</button>
+    <label class="hint">limit <input type="text" id="limit" placeholder="all" style="width:56px"> groups</label>
+    <input type="text" id="note" placeholder="label for a new version" style="width:200px">
   </div>
   <div class="row">
     <label class="hint"><input type="checkbox" id="force"> --force (regenerate / re-pull; overwrites an existing file)</label>
@@ -128,6 +137,16 @@
 </section>
 
 <section>
+  <details id="filtBox" open><summary><h2 style="display:inline">AI filter versions <span class="chip" id="filtCount"></span></h2></summary>
+  <div class="hint"><b>New version</b> = deliberately re-judge every group with the current prompt (snapshotted). <b>Continue latest</b> = fill in groups that version hasn't judged yet, never re-judging. The group log shows each group's verdict from the latest version that judged it. Tick two versions to compare.</div>
+  <div class="row"><select id="filtStage"><option value="1">Stage 1</option><option value="2">Stage 2</option></select></div>
+  <div class="table-wrap" style="max-height:260px"><table><thead><tr><th></th><th>Version</th><th>Created</th><th>Prompt</th><th>Model</th><th>Judged</th><th>Yes</th><th>Unsure</th><th>No</th><th>Note</th></tr></thead><tbody id="filtBody"></tbody></table></div>
+  <div class="row" style="margin-top:10px"><button id="filtCmpBtn" disabled>Compare ticked</button></div>
+  <div id="filtOut"></div>
+  </details>
+</section>
+
+<section>
   <h2>Topics &amp; prompts</h2>
   <div class="hint">Each topic can override any prompt (open its "Prompts for this topic"); stages it doesn't override use the defaults at the bottom.</div>
   <div class="hint">Read fresh on every run — edits apply to the next command. Saving keeps the previous version as <code>prompts.json.bak</code>.</div>
@@ -166,11 +185,11 @@ const PROMPT_HINTS = {
 };
 const PROMPT_TITLES = {
   keyword_expansion: "Search-term generation (used by step 1)",
-  stage1_filter: "Stage 1 — name / About filter (not wired up yet)",
-  stage2_with_posts: "Stage 2 — with sampled posts (not wired up yet)",
+  stage1_filter: "Stage 1 — name / About filter (step 7)",
+  stage2_with_posts: "Stage 2 — with sampled posts (step 8; needs a posts file)",
 };
 
-function params() { return {topic: $("topicSel").value, force: $("force").checked, terms: $("terms").value.trim(), n: $("baselineN").value, min_agree: $("minAgree").value}; }
+function params() { return {topic: $("topicSel").value, force: $("force").checked, terms: $("terms").value.trim(), n: $("baselineN").value, min_agree: $("minAgree").value, limit: $("limit").value, note: $("note").value.trim()}; }
 async function preview(action) {
   ACTION = action;
   $("preview").textContent = "";
@@ -191,7 +210,7 @@ async function run(action) {
     const reader = res.body.getReader(), dec = new TextDecoder(); let first = true;
     for (;;) { const {done, value} = await reader.read(); if (done) break; log(dec.decode(value, {stream: true}), first ? "cmd" : ""); first = false; }
   } catch (e) { log("Request failed: " + e + "\n", "bad"); }
-  finally { setRunning(false); loadTopicStatus(); loadTerms(); loadGens(); loadLog(); }
+  finally { setRunning(false); loadTopicStatus(); loadTerms(); loadGens(); loadFilter(); loadLog(); }
 }
 document.querySelectorAll("button[data-a]").forEach(b => {
   b.addEventListener("mouseenter", () => preview(b.dataset.a));
@@ -238,7 +257,7 @@ $("termsSaveBtn").onclick = async () => {
   if (!d.ok) { $("termsMsg").textContent = d.message; return; }
   termsMode(false); await loadTerms(); $("termsMsg").textContent = d.message; loadTopicStatus();
 };
-$("topicSel").onchange = () => { loadTopicStatus(); loadTerms(); loadGens(); };
+$("topicSel").onchange = () => { loadTopicStatus(); loadTerms(); loadGens(); loadFilter(); };
 
 // ── generation history ──────────────────────────────────────────────────
 let GENS = [];
@@ -317,6 +336,34 @@ $("cmpLastBtn").onclick = () => {
   compareGens(GENS[GENS.length - 2].id, GENS[GENS.length - 1].id);
 };
 
+// ── AI filter versions ──────────────────────────────────────────────────
+async function loadFilter() {
+  const slug = $("topicSel").value; if (!slug) return;
+  const d = await (await fetch(`/api/third_sector/filter/${slug}?stage=${$("filtStage").value}`)).json();
+  $("filtOut").innerHTML = ""; $("filtCmpBtn").disabled = true; $("filtCount").textContent = d.versions.length;
+  $("filtBody").innerHTML = d.versions.length ? d.versions.slice().reverse().map(v => `<tr>
+    <td><input type="checkbox" class="filtTick" value="${v.version}"></td><td><b>v${v.version}</b></td>
+    <td>${esc(v.created.replace("T", " "))}</td>
+    <td><code>${esc(v.prompt_hash)}</code>${v.prompt_changed_since ? ' <span class="chip" title="The prompt has been edited since this version started: Continue will refuse; start a NEW version to use the edit.">prompt edited since</span>' : ""}</td>
+    <td>${esc(v.model)}</td><td>${v.judged}</td><td>${v.yes}</td><td>${v.unsure}</td><td>${v.no}</td><td>${esc(v.note)}</td></tr>`).join("")
+    : '<tr><td colspan="10" class="hint">No versions yet — use “NEW version” in the Run panel.</td></tr>';
+  document.querySelectorAll(".filtTick").forEach(c => c.onchange = () => {
+    if (document.querySelectorAll(".filtTick:checked").length > 2) c.checked = false;
+    $("filtCmpBtn").disabled = document.querySelectorAll(".filtTick:checked").length !== 2;
+  });
+}
+$("filtStage").onchange = loadFilter;
+$("filtCmpBtn").onclick = async () => {
+  const [a, b] = [...document.querySelectorAll(".filtTick:checked")].map(c => +c.value).sort((x, y) => x - y);
+  const r = await (await fetch(`/api/third_sector/filter/${$("topicSel").value}/compare?stage=${$("filtStage").value}&a=${a}&b=${b}`)).json();
+  if (r.error) { $("filtOut").textContent = r.error; return; }
+  $("filtOut").innerHTML = `<h3>v${r.a} → v${r.b}: ${r.pct_changed === null ? "no groups judged by both" : r.pct_changed + "% of " + r.overlap + " shared groups changed verdict"} — ${r.same_prompt ? "same prompt and model (noise)" : "prompt or model changed"}</h3>
+    <div class="hint">${Object.entries(r.transitions).map(([k, n]) => `${esc(k)}: <b>${n}</b>`).join(" · ")}${r.only_a || r.only_b ? ` · only in v${r.a}: ${r.only_a} · only in v${r.b}: ${r.only_b}` : ""}</div>
+    ${r.flips.length ? `<div class="table-wrap" style="max-height:340px"><table><thead><tr><th>Group</th><th>v${r.a}</th><th>v${r.b}</th></tr></thead><tbody>` +
+      r.flips.map(f => `<tr><td><a href="${esc(f.url)}" target="_blank">${esc(f.name || f.url)}</a></td><td>${esc(f.a)}</td><td>${esc(f.b)}</td></tr>`).join("") + "</tbody></table></div>" : ""}
+    ${r.prompt_diff.length ? "<h3>Prompt diff</h3><pre>" + r.prompt_diff.map(l => `<span class="${l[0] === "+" ? "diff-add" : l[0] === "-" ? "diff-del" : ""}">${esc(l)}</span>`).join("\n") + "</pre>" : ""}`;
+};
+
 // ── prompt editor ───────────────────────────────────────────────────────
 function promptBox(k, text, attrs, custom) {
   return `<label class="field">${PROMPT_TITLES[k]} — placeholders: ${PROMPT_HINTS[k].map(p => `<code>${p}</code>`).join(" ")}
@@ -377,7 +424,7 @@ function renderLog() {
 }
 $("logFilter").oninput = renderLog; $("logTopic").onchange = renderLog; $("logRefresh").onclick = loadLog;
 
-loadTopicStatus().then(() => { loadTerms(); loadGens(); }); loadConfig(); loadLog();
+loadTopicStatus().then(() => { loadTerms(); loadGens(); loadFilter(); }); loadConfig(); loadLog();
 </script>
 </body>
 </html>

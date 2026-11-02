@@ -308,6 +308,17 @@ def _ts_collect(row, params):
     return ["python3", "-m", "third_sector.pipeline", "--topic", _topic(params)]
 
 
+def _ts_filter(stage, mode):
+    def build(row, params):
+        cmd = ["python3", "-m", "third_sector.filtering", "--topic", _topic(params), "--stage", str(stage), "--mode", mode]
+        if params.get("limit"):
+            cmd += ["--limit", str(max(1, int(params["limit"])))]
+        if mode == "new" and params.get("note"):
+            cmd += ["--note", params["note"]]
+        return cmd
+    return build
+
+
 TS_ACTIONS = {
     "ts_generate":   ("Generate search terms", "Prep",    False, _ts_generate),
     "ts_consensus":  ("Generate (consensus)",  "Prep",    False, _ts_consensus),
@@ -316,6 +327,10 @@ TS_ACTIONS = {
     "ts_set_target": ("Set scrape target",     "Remote",  False, _ts_set_target),
     "ts_pull":       ("Pull scraped groups",   "Pull",    False, _ts_pull),
     "ts_collect":    ("Collect groups (no AI)", "Process", False, _ts_collect),
+    "ts_s1_new":      ("Stage 1 — NEW version",       "Process", False, _ts_filter(1, "new")),
+    "ts_s1_continue": ("Stage 1 — continue latest",   "Process", False, _ts_filter(1, "continue")),
+    "ts_s2_new":      ("Stage 2 — NEW version",       "Process", False, _ts_filter(2, "new")),
+    "ts_s2_continue": ("Stage 2 — continue latest",   "Process", False, _ts_filter(2, "continue")),
 }
 
 

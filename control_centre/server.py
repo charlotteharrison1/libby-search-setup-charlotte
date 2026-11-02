@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from control_centre import actions, run_queue, status
 from libby_core import assessment, descriptions, parse_groups, prompts
-from third_sector import config as ts_config, generate_search as ts_generate_search, generations as ts_generations, settings as ts_settings
+from third_sector import config as ts_config, filtering as ts_filtering, generate_search as ts_generate_search, generations as ts_generations, settings as ts_settings
 from uk.generate_search import slugify
 from uk.settings import GROUP_LOG_PATH
 
@@ -201,6 +201,22 @@ def api_third_sector_compare(slug):
     if not a or not b:
         return jsonify({"error": "Unknown generation id"}), 400
     return jsonify(ts_generations.compare(a, b))
+
+
+@app.route("/api/third_sector/filter/<slug>")
+def api_third_sector_filter(slug):
+    """Versions of the stage-1/2 filter prompts with verdict counts."""
+    stage = 2 if request.args.get("stage") == "2" else 1
+    return jsonify({"versions": ts_filtering.summary(slugify(slug), stage)})
+
+
+@app.route("/api/third_sector/filter/<slug>/compare")
+def api_third_sector_filter_compare(slug):
+    stage = 2 if request.args.get("stage") == "2" else 1
+    try:
+        return jsonify(ts_filtering.compare(slugify(slug), stage, int(request.args["a"]), int(request.args["b"])))
+    except (KeyError, ValueError):
+        return jsonify({"error": "Unknown version"}), 400
 
 
 @app.route("/api/third_sector/group_log")
