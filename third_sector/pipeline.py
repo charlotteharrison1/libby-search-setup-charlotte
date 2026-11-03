@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 GROUP_LOG_COLUMNS = ["group", "group_url", "area_type", "area_name", "accepted", "stage", "reason", "members", "posts_a_month"]
 
 
+def num(v):
+    return "" if pd.isna(v) else str(int(v))
+
+
 def upsert_group_log(topic_name: str, rows: list[dict]) -> None:
     """Replace this topic's rows, same semantics as uk.pipeline._upsert_group_log."""
     new = pd.DataFrame(rows, columns=GROUP_LOG_COLUMNS)
@@ -56,18 +60,8 @@ def run(slug: str):
     out = OUTPUT_DIR / f"raw_{slug}.csv"
     groups.to_csv(out, index=False, encoding="utf-8", errors="surrogatepass")
 
-    def _num(v):
-        return "" if pd.isna(v) else str(int(v))
-
-    upsert_group_log(topic["name"], [
-        {
-            "group": r.get("name", ""), "group_url": r["url"], "area_type": "topic", "area_name": topic["name"],
-            "accepted": "", "stage": "collected", "reason": f"Found by: {r['found_by']}",
-            "members": _num(r.get("member_count")),
-            "posts_a_month": _num(r["posts_per_day"] * 30) if pd.notna(r.get("posts_per_day")) else "",
-        }
-        for r in groups.to_dict("records")
-    ])
+    from third_sector import filtering  # lazy: filtering imports this module
+    filtering.sync_log(slug)
     logger.info("%d unique groups from %d rows → %s (log: %s)", len(groups), len(exploded), out, GROUP_LOG_PATH)
 
 
