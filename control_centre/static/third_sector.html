@@ -91,6 +91,11 @@
     <input type="text" id="note" placeholder="label for a new version" style="width:200px">
   </div>
   <div class="row">
+    <span class="hint">Final list:</span>
+    <button data-a="ts_export" title="Writes the accepted (Y) groups to Clacton-etc/inputs/groups_&lt;topic&gt;.csv for review. Free.">9 · Export final list → Clacton inputs/</button>
+    <button data-a="ts_promote"title="Moves the staged file into Clacton-etc/groups/third_sector/. data_collection.py reads from there (billable Data365 calls) and uploads to the third_sector bucket paths.">10 · Promote → Clacton groups/third_sector/ (billable)</button>
+  </div>
+  <div class="row">
     <label class="hint"><input type="checkbox" id="force"> --force (regenerate / re-pull; overwrites an existing file)</label>
     <label class="hint">keep if in ≥ <input type="text" id="minAgree" placeholder="majority" style="width:60px"> runs</label>
     <label class="hint">baseline runs <input type="text" id="baselineN" value="5" style="width:46px"></label>

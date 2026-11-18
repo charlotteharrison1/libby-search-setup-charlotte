@@ -331,6 +331,10 @@ TS_ACTIONS = {
     "ts_s1_continue": ("Stage 1 — continue latest",   "Process", False, _ts_filter(1, "continue")),
     "ts_s2_new":      ("Stage 2 — NEW version",       "Process", False, _ts_filter(2, "new")),
     "ts_s2_continue": ("Stage 2 — continue latest",   "Process", False, _ts_filter(2, "continue")),
+    "ts_export":      ("Export final list → Clacton inputs/", "Export", False,
+                       lambda row, params: ["python3", "-m", "third_sector.export", "--topic", _topic(params)]),
+    "ts_promote":     ("Promote → Clacton groups/third_sector/", "Export", False,
+                       lambda row, params: ["python3", "-m", "third_sector.export", "--topic", _topic(params), "--promote"]),
 }
 
 
