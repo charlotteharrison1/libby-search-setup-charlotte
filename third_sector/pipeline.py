@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Collect a topic's scraped groups: one row per unique group, NO AI filtering
-(yet) and no rule-based dropping either — the point is to see exactly what the
-raw search returns. Writes third_sector/output/raw_<topic>.csv and upserts the
+"""Collect a topic's scraped groups: one row per unique group that is public and
+posts at least once a day (see MIN_POSTS_A_MONTH), NO AI filtering. Writes
+third_sector/output/raw_<topic>.csv and upserts the
 third-sector group log (stage "collected", accepted blank = not yet judged).
 
     python -m third_sector.pipeline --topic uk_environmental_groups
@@ -18,6 +18,8 @@ from third_sector import config
 from third_sector.settings import GROUP_LOG_PATH, OUTPUT_DIR, SCRAPED_DIR
 
 logger = logging.getLogger(__name__)
+
+MIN_POSTS_A_MONTH = 10  # same threshold as uk/pipeline.py's activity filter
 
 GROUP_LOG_COLUMNS = ["group", "group_url", "area_type", "area_name", "accepted", "stage", "reason", "members", "posts_a_month"]
 
@@ -55,6 +57,15 @@ def run(slug: str):
     found_by = exploded.groupby("url")["search_string"].agg(lambda s: "; ".join(sorted(set(s)))).rename("found_by")
     groups = exploded.drop_duplicates(subset=["url"]).merge(found_by, on="url").drop(columns=["search_string"])
     groups["n_searches"] = groups["found_by"].str.count(";") + 1
+
+    # Same rules as uk/pipeline.py: public only, >= 10 posts a month. Unlike there, an
+    # unknown posts figure is dropped too: Facebook search only ever shows "N posts a day",
+    # so a missing figure means under 1 a day (those groups proved silent in Clacton).
+    ppd = pd.to_numeric(groups["posts_per_day"], errors="coerce")
+    keep = (groups["privacy"] == "Public") & (ppd * 30 >= MIN_POSTS_A_MONTH)
+    logger.info("Dropped %d private and %d low-activity/unknown-activity groups",
+                (groups["privacy"] != "Public").sum(), ((groups["privacy"] == "Public") & ~keep).sum())
+    groups = groups[keep]
     groups = groups.sort_values("member_count", ascending=False, na_position="last")
 
     out = OUTPUT_DIR / f"raw_{slug}.csv"
