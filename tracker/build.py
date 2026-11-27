@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Build the one-off-scrape tracker site into tracker/site/ (see tracker/update.sh).
+
+Reads the ranked seat list (uk/data/search_targets/labour_by_majority.tsv),
+local status (search files, scraped files, group_log.csv) and, in one SSH
+call, libby's queue state (pushed folders, data/.done markers,
+queue_progress.log). Writes site/data.json plus site/seats/<slug>.json (the
+reviewed groups) for every processed seat. Also writes tracker/to_prep.txt
+(next unprepped seats, in rank order) and tracker/to_sync.txt (scraped on
+libby but not processed here) for update.sh --daily.
+
+    python3 tracker/build.py
+"""
+
+import csv
+import json
+import shutil
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+HERE = ROOT / "tracker"
+SITE = HERE / "site"
+RANKED = ROOT / "uk/data/search_targets/labour_by_majority.tsv"
+SEARCH_TARGETS = ROOT / "uk/data/search_targets"
+SCRAPED = ROOT / "uk/data/scraped"
+GROUP_LOG = ROOT / "uk/output/group_log.csv"
+PREP_AHEAD = 30  # seats prepped per daily run; scraping does ~20-25 a day
+
+REMOTE = r"""cd /home/pub/libby_download
+for d in constituencies/*/; do s=$(basename "$d"); [ -f "$d${s}_search_targets.csv" ] && echo "P $s"; [ -f "${d}data/.done" ] && echo "D $s"; done
+pgrep -f run_queue.sh >/dev/null && echo "R running" || echo "R stopped"
+tail -n 2000 queue_progress.log 2>/dev/null | sed 's/^/L /'"""
+
+
+def libby_state():
+    out = subprocess.run(["ssh", "-o", "ConnectTimeout=15", "libby", REMOTE],
+                         capture_output=True, text=True, timeout=120, check=True).stdout
+    pushed, done, log, loop = set(), set(), [], "unknown"
+    for line in out.splitlines():
+        tag, _, rest = line.partition(" ")
+        if tag == "P": pushed.add(rest)
+        elif tag == "D": done.add(rest)
+        elif tag == "R": loop = rest
+        elif tag == "L": log.append(rest)
+    return pushed, done, log, loop
+
+
+def last_events(log):
+    """slug -> (event, timestamp) for its latest START/DONE/FAIL/STOP line."""
+    ev = {}
+    for line in log:
+        parts = line.split()
+        if len(parts) >= 4 and parts[2] in ("START", "DONE", "FAIL", "STOP"):
+            ev[parts[3].rstrip(":")] = (parts[2], f"{parts[0]} {parts[1]}")
+    return ev
+
+
+def outcome(r):
+    if r["accepted"] == "Y":
+        return "accepted"
+    if r["stage"] == "ai_assessment" or (not r["stage"] and r["reason"].startswith("AI assess")):
+        return "ai"
+    return "auto"
+
+
+def main():
+    seats = list(csv.DictReader(open(RANKED), delimiter="\t"))
+    pushed, done, log, loop = libby_state()
+    events = last_events(log)
+
+    gl = pd.read_csv(GROUP_LOG, dtype=str, encoding="utf-8", encoding_errors="replace").fillna("")  # display only
+    gl = gl[gl.area_type == "constituency"]
+    by_seat = {name: g for name, g in gl.groupby("area_name")}
+
+    shutil.rmtree(SITE, ignore_errors=True)
+    (SITE / "seats").mkdir(parents=True)
+    shutil.copy(HERE / "index.html", SITE / "index.html")
+
+    rows, to_prep, to_sync = [], [], []
+    for s in seats:
+        slug, name = s["slug"], s["name"]
+        ev, ev_at = events.get(slug, ("", ""))
+        g = by_seat.get(name)
+        local_scraped = (SCRAPED / f"{slug}_search_targets.csv").exists()
+        if g is not None:
+            status = "processed"
+        elif slug in done or local_scraped:
+            status = "scraped"
+        elif ev in ("START", "FAIL", "STOP"):
+            status = {"START": "scraping", "FAIL": "failed", "STOP": "stopped"}[ev]
+        elif slug in pushed:
+            status = "pushed"
+        elif (SEARCH_TARGETS / f"{slug}_search_targets.csv").exists():
+            status = "prepared"
+        else:
+            status = "queued"
+
+        row = {"rank": int(s["rank"]), "name": name, "slug": slug, "majority": int(s["majority"]),
+               "status": status, "at": ev_at if ev in ("DONE", "START", "FAIL", "STOP") else ""}
+        if g is not None:
+            oc = g.apply(outcome, axis=1)
+            row.update(accepted=int((oc == "accepted").sum()), rejected=int((oc != "accepted").sum()))
+            (SITE / "seats" / f"{slug}.json").write_text(json.dumps(
+                [[r.group, r.group_url, o, r.reason, r.members, r.posts_a_month]
+                 for r, o in zip(g.itertuples(), oc)], ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8", errors="replace")
+        rows.append(row)
+
+        if status in ("queued", "prepared"):  # prepared = generated but push never landed
+            to_prep.append(name)
+        if slug in done and g is None:
+            to_sync.append(name)
+
+    (SITE / "data.json").write_text(json.dumps({
+        "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "loop": loop,
+        "log": log[-8:],
+        "seats": rows,
+    }, ensure_ascii=False), encoding="utf-8")
+    (HERE / "to_prep.txt").write_text("".join(f"{n}\n" for n in to_prep[:PREP_AHEAD]))
+    (HERE / "to_sync.txt").write_text("".join(f"{n}\n" for n in to_sync))
+
+    counts = pd.Series([r["status"] for r in rows]).value_counts().to_dict()
+    print(f"built {SITE}: {counts}; loop {loop}; to_prep {min(len(to_prep), PREP_AHEAD)}; to_sync {len(to_sync)}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One-off Scrape</title>
+<style>
+  :root {
+    color-scheme: light;
+    --accent: #d9483b; --accent-dim: #e0644f; --accent-rgb: 217,72,59;
+    --ink: #2a1a17; --muted: #8a6a62; --border: #f3d9d0; --border-bright: #e9b9ab;
+    --card: #ffffff; --bg: #fff5f1; --bg2: #fffaf8;
+    --ok: #1a8a55; --ok-rgb: 26,138,85; --info: #2563eb; --amber: #b86e00; --red: #b3122e;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --accent: #ff7a6b; --accent-dim: #f08f81; --accent-rgb: 255,122,107;
+      --ink: #f6ebe8; --muted: #b59c95; --border: #3a2824; --border-bright: #5a3c35;
+      --card: #1d1513; --bg: #140e0d; --bg2: #191210;
+      --ok: #3fcf8e; --ok-rgb: 63,207,142; --info: #7aa7ff; --amber: #ffb454; --red: #ff7a86;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: var(--font-ui); font-size: 14px; margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-family: var(--font-mono); font-size: 19px; margin: 0; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
+  .status { padding: 12px 14px; margin-bottom: 14px; display: grid; gap: 10px; }
+  .loop { font-weight: 600; }
+  .loop .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .loop.running .dot { background: var(--ok); }
+  .loop.stopped .dot { background: var(--red); }
+  .loop.stopped { color: var(--red); }
+  .bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; display: flex; gap: 2px; }
+  .bar span { display: block; height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
+  .legend b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  pre { font-family: var(--font-mono); font-size: 11.5px; margin: 6px 0 0; white-space: pre-wrap; color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 14px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border-bottom: 1px solid var(--border); }
+  input, select {
+    font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--border);
+    border-radius: 5px; background: var(--bg2); color: var(--ink); min-width: 0;
+  }
+  input { flex: 1 1 160px; }
+  input:focus, select:focus { outline: none; border-color: var(--accent-dim); }
+  .scroll { max-height: 72vh; overflow-y: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  th { font-family: var(--font-mono); color: var(--muted); font-weight: 600; font-size: 10.5px; text-transform: uppercase;
+       letter-spacing: .04em; position: sticky; top: 0; background: var(--bg2); z-index: 1; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sorted { color: var(--accent); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #seatBody tr { cursor: pointer; }
+  #seatBody tr:hover { background: rgba(var(--accent-rgb), .05); }
+  #seatBody tr.sel { background: rgba(var(--accent-rgb), .1); }
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+  .st-processed { color: var(--ok); } .st-scraped { color: var(--info); } .st-scraping { color: var(--amber); }
+  .st-failed, .st-stopped { color: var(--red); } .st-pushed, .st-prepared, .st-queued { color: var(--muted); }
+  .tick { color: var(--ok); font-weight: 700; }
+  .muted { color: var(--muted); }
+
+  .review-head { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .review-head h2 { margin: 0; font-size: 16px; }
+  .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+  td.group { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.group a { color: var(--ink); text-decoration: none; }
+  td.group a:hover { color: var(--accent); text-decoration: underline; }
+  td.reason { color: var(--muted); min-width: 220px; }
+  .oc { font-weight: 700; white-space: nowrap; }
+  .oc-accepted { color: var(--ok); } .oc-auto { color: var(--amber); } .oc-ai { color: var(--red); }
+  tr.r-accepted td:first-child { box-shadow: inset 3px 0 var(--ok); }
+  tr.r-auto td:first-child { box-shadow: inset 3px 0 var(--amber); }
+  tr.r-ai td:first-child { box-shadow: inset 3px 0 var(--red); }
+  tr.r-accepted { background: rgba(var(--ok-rgb), .06); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>&gt; one-off scrape</h1>
+  <div class="sub">Every Labour seat, ranked by 2024 majority (largest first). Click a seat to review its accepted and rejected groups. <span id="built"></span></div>
+
+  <div class="card status">
+    <div class="loop" id="loop"></div>
+    <div class="bar" id="bar"></div>
+    <div class="legend" id="legend"></div>
+    <details><summary>Recent scraper log</summary><pre id="log"></pre></details>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="controls">
+        <input id="seatSearch" placeholder="Search seats…" autocomplete="off">
+        <select id="statusFilter"><option value="">All statuses</option></select>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th class="num">#</th><th>Seat</th><th class="num">Majority</th><th>Status</th><th class="num">Acc.</th><th class="num">Rej.</th></tr></thead>
+          <tbody id="seatBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="review"><div class="empty">Pick a seat to review its groups.</div></div>
+  </div>
+</div>
+
+<script>
+const STATUS = {
+  processed: {label: "Processed", color: "var(--ok)"},
+  scraped:   {label: "Scraped",   color: "var(--info)"},
+  scraping:  {label: "Scraping",  color: "var(--amber)"},
+  failed:    {label: "Failed",    color: "var(--red)"},
+  stopped:   {label: "Stopped",   color: "var(--red)"},
+  pushed:    {label: "Pushed",    color: "var(--border-bright)"},
+  prepared:  {label: "Prepared",  color: "var(--border-bright)"},
+  queued:    {label: "Queued",    color: "var(--border)"},
+};
+const OUTCOME = {accepted: "Accepted", auto: "Auto-filtered", ai: "AI-eliminated"};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = n => n === "" || n == null ? "" : Number(n).toLocaleString("en-GB");
+let DATA, SEL = null, GROUPS = [], SORT = {key: 1, dir: 1};
+
+function renderStatus() {
+  const s = DATA.seats, n = s.length;
+  const loop = document.getElementById("loop");
+  loop.className = "loop " + DATA.loop;
+  const last = DATA.log[DATA.log.length - 1] || "";
+  loop.innerHTML = `<span class="dot"></span>Scraper ${DATA.loop === "running" ? "running" : "NOT running"}` +
+    (last ? ` <span class="muted" style="font-weight:400">— last: ${esc(last)}</span>` : "");
+  document.getElementById("log").textContent = DATA.log.join("\n");
+  document.getElementById("built").textContent = `Updated ${new Date(DATA.built).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}.`;
+
+  const counts = {};
+  s.forEach(r => counts[r.status] = (counts[r.status] || 0) + 1);
+  const order = Object.keys(STATUS).filter(k => counts[k]);
+  document.getElementById("bar").innerHTML = order.map(k =>
+    `<span title="${STATUS[k].label}: ${counts[k]}" style="width:${100 * counts[k] / n}%;background:${STATUS[k].color}"></span>`).join("");
+  const acc = s.reduce((t, r) => t + (r.accepted || 0), 0);
+  document.getElementById("legend").innerHTML =
+    order.map(k => `<span><span class="sw" style="background:${STATUS[k].color}"></span>${STATUS[k].label} <b>${counts[k]}</b></span>`).join("") +
+    `<span>of <b>${n}</b> seats · <b>${fmt(acc)}</b> groups accepted</span>`;
+
+  const sel = document.getElementById("statusFilter");
+  sel.innerHTML = `<option value="">All statuses</option>` + order.map(k => `<option value="${k}">${STATUS[k].label} (${counts[k]})</option>`).join("");
+}
+
+function renderSeats() {
+  const q = document.getElementById("seatSearch").value.trim().toLowerCase();
+  const st = document.getElementById("statusFilter").value;
+  const rows = DATA.seats.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!st || r.status === st));
+  document.getElementById("seatBody").innerHTML = rows.map(r => `
+    <tr data-slug="${r.slug}" class="${r.slug === SEL ? "sel" : ""}">
+      <td class="num muted">${r.rank}</td>
+      <td>${r.status === "processed" ? '<span class="tick">✓</span> ' : ""}${esc(r.name)}</td>
+      <td class="num">${fmt(r.majority)}</td>
+      <td><span class="pill st-${r.status}" title="${esc(r.at)}">${STATUS[r.status].label}</span></td>
+      <td class="num">${r.accepted ?? ""}</td>
+      <td class="num muted">${r.rejected ?? ""}</td>
+    </tr>`).join("") || `<tr><td colspan="6" class="empty">No seats match.</td></tr>`;
+}
+
+async function openSeat(slug) {
+  const seat = DATA.seats.find(r => r.slug === slug);
+  if (!seat) return;
+  SEL = slug; history.replaceState(null, "", "#" + slug); renderSeats();
+  const box = document.getElementById("review");
+  const head = `<div class="review-head"><h2>${esc(seat.name)}</h2>
+    <div class="muted">Rank ${seat.rank} · majority ${fmt(seat.majority)} · <span class="st-${seat.status}">${STATUS[seat.status].label}</span>${seat.at ? " · " + esc(seat.at) : ""}</div></div>`;
+  if (seat.status !== "processed") {
+    box.innerHTML = head + `<div class="empty">No groups to review yet — this seat hasn't been processed.</div>`;
+    return;
+  }
+  box.innerHTML = head + `<div class="empty">Loading…</div>`;
+  GROUPS = (await (await fetch(`seats/${slug}.json`)).json())
+    .map(([group, url, outcome, reason, members, posts]) => ({group, url, outcome, reason, members: +members || "", posts: +posts || ""}));
+  box.innerHTML = head + `
+    <div class="controls">
+      <input id="gSearch" placeholder="Search group or reason…" autocomplete="off">
+      <select id="gOutcome">
+        <option value="">All outcomes</option>
+        <option value="accepted">Accepted</option>
+        <option value="auto">Auto-filtered (private, activity, buy/sell…)</option>
+        <option value="ai">AI-eliminated</option>
+      </select>
+      <span class="muted" id="gCount" style="align-self:center;font-size:12.5px"></span>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr id="gHead"></tr></thead><tbody id="gBody"></tbody>
+    </table></div>`;
+  document.getElementById("gSearch").oninput = renderGroups;
+  document.getElementById("gOutcome").onchange = renderGroups;
+  renderGroups();
+}
+
+const GCOLS = [["Group", "group"], ["Outcome", "outcome"], ["Members", "members", 1], ["Posts/mo", "posts", 1], ["Reason", "reason"]];
+function renderGroups() {
+  const q = document.getElementById("gSearch").value.trim().toLowerCase();
+  const oc = document.getElementById("gOutcome").value;
+  const order = {accepted: 0, ai: 1, auto: 2};
+  const [, key] = GCOLS[SORT.key];
+  let rows = GROUPS.filter(g => (!oc || g.outcome === oc) && (!q || g.group.toLowerCase().includes(q) || g.reason.toLowerCase().includes(q)));
+  rows.sort((a, b) => {
+    let va = a[key], vb = b[key];
+    if (key === "outcome") { va = order[va]; vb = order[vb]; }
+    if (typeof va === "string" && typeof vb === "string") return va.localeCompare(vb) * SORT.dir;
+    return ((va === "" ? -1 : va) - (vb === "" ? -1 : vb)) * SORT.dir;
+  });
+  document.getElementById("gCount").textContent = `${rows.length} of ${GROUPS.length} groups`;
+  document.getElementById("gHead").innerHTML = GCOLS.map(([label, , num], i) =>
+    `<th data-i="${i}" class="sortable ${num ? "num" : ""} ${SORT.key === i ? "sorted" : ""}">${label}${SORT.key === i ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
+  document.querySelectorAll("#gHead th").forEach(th => th.onclick = () => {
+    const i = +th.dataset.i;
+    SORT = SORT.key === i ? {key: i, dir: -SORT.dir} : {key: i, dir: GCOLS[i][2] ? -1 : 1};
+    renderGroups();
+  });
+  document.getElementById("gBody").innerHTML = rows.map(g => `
+    <tr class="r-${g.outcome}">
+      <td class="group" title="${esc(g.group)}"><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.group)}</a></td>
+      <td class="oc oc-${g.outcome}">${OUTCOME[g.outcome]}</td>
+      <td class="num">${fmt(g.members)}</td>
+      <td class="num">${fmt(g.posts)}</td>
+      <td class="reason">${esc(g.reason)}</td>
+    </tr>`).join("");
+}
+
+document.getElementById("seatSearch").oninput = renderSeats;
+document.getElementById("statusFilter").onchange = renderSeats;
+document.getElementById("seatBody").onclick = e => { const tr = e.target.closest("tr[data-slug]"); if (tr) openSeat(tr.dataset.slug); };
+
+fetch("data.json", {cache: "no-store"}).then(r => r.json()).then(d => {
+  DATA = d; renderStatus(); renderSeats();
+  if (location.hash) openSeat(location.hash.slice(1));
+});
+</script>
+</body>
+</html>

@@ -33,3 +33,8 @@ htmlcov/
 
 third_sector/data/
 third_sector/output/
+tracker/site/
+tracker/logs/
+tracker/to_prep.txt
+tracker/to_sync.txt
+tracker/.update.lock/

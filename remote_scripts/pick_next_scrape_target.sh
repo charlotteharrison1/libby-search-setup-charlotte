@@ -38,6 +38,32 @@ parts = cfg.get('master_file_name', '').split('/')
 print(parts[-2] if len(parts) >= 2 else '')
 ")"
 
+# Queue mode: if queue.txt exists (one constituency slug per line, in priority
+# order), it is the ONLY source of targets — nothing outside it is picked.
+# Takes the first unscraped slug, strictly in order (the current target too,
+# so an interrupted scrape resumes). "Scraped" here means data/.done exists
+# (written by run_queue.sh on a clean finish) — the output CSV alone isn't
+# proof, since script.py writes it after the first search. If that slug
+# hasn't been pushed yet it never skips ahead: exits 3 so run_queue.sh can
+# wait. Exits 4 when done.
+QUEUE="$HERE/queue.txt"
+if [[ -f "$QUEUE" ]]; then
+    while read -r slug; do
+        [[ -z "$slug" || "$slug" == \#* ]] && continue
+        dir="$HERE/constituencies/$slug/"
+        [[ -f "${dir}data/.done" ]] && continue                          # already scraped
+        if [[ ! -f "${dir}${slug}_search_targets.csv" ]]; then
+            echo "Next in queue: $slug (not pushed yet)"
+            exit 3
+        fi
+        echo "Next: $slug"
+        [[ "$DRY_RUN" -eq 1 ]] && exit 0
+        exec "$SET_TARGET" "$slug"
+    done < "$QUEUE"
+    echo "Queue finished: every slug in queue.txt is scraped."
+    exit 4
+fi
+
 CANDIDATE_SLUGS=()
 CANDIDATE_MTIMES=()
 for dir in "$HERE"/constituencies/*/ "$HERE"/wards/*/ "$HERE"/topics/*/; do

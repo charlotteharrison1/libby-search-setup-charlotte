@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Rebuild and deploy the one-off-scrape tracker (https://one-off-scrape.pages.dev).
+#   tracker/update.sh           build + deploy (hourly launchd job)
+#   tracker/update.sh --daily   first prep the next 30 unprepped seats (OpenRouter)
+#                               and sync + process newly scraped ones (OpenRouter),
+#                               then build + deploy (daily launchd job)
+# Never promotes anything to Clacton-etc/groups/ (no Data365 spend).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/usr/local/bin:/opt/miniconda3/bin:/usr/bin:/bin:$PATH"   # launchd's PATH is bare
+export CLOUDFLARE_ACCOUNT_ID=7e01cfb7a22c58237cf50fffdf0b6a4f          # Campaign Lab
+
+LOCK=tracker/.update.lock
+mkdir "$LOCK" 2>/dev/null || { echo "$(date '+%F %T') another update is running — skipping"; exit 0; }
+trap 'rmdir "$LOCK"' EXIT
+
+echo "=== $(date '+%F %T') update ${1:-}"
+if [[ "${1:-}" == "--daily" ]]; then
+    python3 tracker/build.py || exit 1          # refreshes to_prep.txt / to_sync.txt
+    [[ -s tracker/to_prep.txt ]] && ./batch_pipeline.sh prep --file tracker/to_prep.txt
+    [[ -s tracker/to_sync.txt ]] && ./batch_pipeline.sh sync --file tracker/to_sync.txt
+fi
+python3 tracker/build.py || exit 1
+npx --yes wrangler@3 pages deploy tracker/site --project-name one-off-scrape --branch main --commit-dirty=true 2>&1 | tail -1
