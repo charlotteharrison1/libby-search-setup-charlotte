@@ -5,7 +5,8 @@ Reads the ranked seat list (uk/data/search_targets/labour_by_majority.tsv),
 local status (search files, scraped files, group_log.csv) and, in one SSH
 call, libby's queue state (pushed folders, data/.done markers,
 queue_progress.log). Writes site/data.json plus site/seats/<slug>.json (the
-reviewed groups) for every processed seat. Also writes tracker/to_prep.txt
+reviewed groups) for every processed seat, and the raw collected groups
+(not yet assessed) for every seat scraped but not processed yet. Also writes tracker/to_prep.txt
 (next unprepped seats, in rank order) and tracker/to_sync.txt (scraped on
 libby but not processed here) for update.sh --daily.
 
@@ -13,15 +14,19 @@ libby but not processed here) for update.sh --daily.
 """
 
 import csv
+import io
 import json
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from uk.parsing import parse_details  # noqa: E402
 HERE = ROOT / "tracker"
 SITE = HERE / "site"
 RANKED = ROOT / "uk/data/search_targets/labour_by_majority.tsv"
@@ -128,6 +133,39 @@ def today_plan(log):
     return f"Today: {plan}" + ("" if plan == "rest day" else f", {done} done")
 
 
+def raw_groups(slug):
+    """Every distinct group a scraped-but-unprocessed seat's searches found, in
+    the seats/<slug>.json shape, outcome "raw". Reads the local scraped copy if
+    the daily sync already pulled it, else libby's file. None if unavailable."""
+    local = SCRAPED / f"{slug}_search_targets.csv"
+    try:
+        if local.exists():
+            text = local.read_text(encoding="utf-8", errors="replace")
+        else:
+            text = subprocess.run(
+                ["ssh", "-o", "ConnectTimeout=15", "libby",
+                 f"cat /home/pub/libby_download/constituencies/{slug}/data/{slug}_search_targets.csv"],
+                capture_output=True, text=True, errors="replace", timeout=120, check=True).stdout
+        df = pd.read_csv(io.StringIO(text), dtype=str)
+        found = {}
+        for search, groups in zip(df.search_string, df.groups):
+            if isinstance(groups, str) and groups.strip():
+                for g in json.loads(groups):
+                    found.setdefault(g["url"], [g.get("name", ""), g.get("details", ""), []])[2].append(search)
+    except Exception as e:  # display only — never break the build over one seat
+        print(f"raw groups for {slug} unavailable: {e}")
+        return None
+    out = []
+    for url, (name, details, searches) in found.items():
+        d = parse_details(details)
+        private = "Private · " if d.public_y_n is False else ""
+        searches = list(dict.fromkeys(searches))
+        found_by = f"Found by {len(searches)} search{'es' * (len(searches) > 1)}: " + "; ".join(searches[:3]) + ("; …" if len(searches) > 3 else "")
+        out.append([name, url, "raw", private + found_by,
+                    d.members or "", d.posts_a_month or ""])
+    return out
+
+
 def outcome(r):
     if r["accepted"] == "Y":
         return "accepted"
@@ -178,6 +216,12 @@ def main():
                 [[r.group, r.group_url, o, r.reason, r.members, r.posts_a_month]
                  for r, o in zip(g.itertuples(), oc)], ensure_ascii=False, separators=(",", ":")),
                 encoding="utf-8", errors="replace")
+        elif status == "scraped":
+            raw = raw_groups(slug)
+            if raw is not None:
+                row["collected"] = len(raw)
+                (SITE / "seats" / f"{slug}.json").write_text(json.dumps(
+                    raw, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", errors="replace")
         rows.append(row)
 
         if status in ("queued", "prepared"):  # prepared = generated but push never landed

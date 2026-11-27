@@ -86,7 +86,8 @@
   td.group a:hover { color: var(--accent); text-decoration: underline; }
   td.reason { color: var(--muted); min-width: 220px; }
   .oc { font-weight: 700; white-space: nowrap; }
-  .oc-accepted { color: var(--ok); } .oc-auto { color: var(--amber); } .oc-ai { color: var(--red); }
+  .oc-accepted { color: var(--ok); } .oc-auto { color: var(--amber); } .oc-ai { color: var(--red); } .oc-raw { color: var(--info); }
+  .raw-note { padding: 8px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--border); }
   tr.r-accepted td:first-child { box-shadow: inset 3px 0 var(--ok); }
   tr.r-auto td:first-child { box-shadow: inset 3px 0 var(--amber); }
   tr.r-ai td:first-child { box-shadow: inset 3px 0 var(--red); }
@@ -96,7 +97,7 @@
 <body>
 <div class="wrap">
   <h1>&gt; one-off scrape</h1>
-  <div class="sub">Every Labour seat, ranked by 2024 majority (largest first). Click a seat to review its accepted and rejected groups. <span id="built"></span></div>
+  <div class="sub">Every Labour seat, ranked by 2024 majority (largest first). Click a seat to review its accepted and rejected groups (or, once scraped, everything it collected). <span id="built"></span></div>
 
   <div class="alerts" id="alerts" role="alert"><h3>⚠ Needs attention</h3><ul id="alertList"></ul></div>
 
@@ -136,7 +137,7 @@ const STATUS = {
   prepared:  {label: "Prepared",  color: "var(--border-bright)"},
   queued:    {label: "Queued",    color: "var(--border)"},
 };
-const OUTCOME = {accepted: "Accepted", auto: "Auto-filtered", ai: "AI-eliminated"};
+const OUTCOME = {accepted: "Accepted", auto: "Auto-filtered", ai: "AI-eliminated", raw: "Collected – not assessed"};
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = n => n === "" || n == null ? "" : Number(n).toLocaleString("en-GB");
 let DATA, SEL = null, GROUPS = [], SORT = {key: 1, dir: 1};
@@ -198,14 +199,15 @@ async function openSeat(slug) {
   const box = document.getElementById("review");
   const head = `<div class="review-head"><h2>${esc(seat.name)}</h2>
     <div class="muted">Rank ${seat.rank} · majority ${fmt(seat.majority)} · <span class="st-${seat.status}">${STATUS[seat.status].label}</span>${seat.at ? " · " + esc(seat.at) : ""}</div>${seat.note ? `<span class="note">${esc(seat.note)}</span>` : ""}</div>`;
-  if (seat.status !== "processed") {
+  if (seat.status !== "processed" && seat.collected === undefined) {
     box.innerHTML = head + `<div class="empty">No groups to review yet — this seat hasn't been processed.</div>`;
     return;
   }
   box.innerHTML = head + `<div class="empty">Loading…</div>`;
   GROUPS = (await (await fetch(`seats/${slug}.json`)).json())
     .map(([group, url, outcome, reason, members, posts]) => ({group, url, outcome, reason, members: +members || "", posts: +posts || ""}));
-  box.innerHTML = head + `
+  const raw = seat.status !== "processed";
+  box.innerHTML = head + (raw ? `<div class="raw-note">Not assessed yet — these are all ${fmt(GROUPS.length)} groups the searches found. Accepted/rejected replaces this after the daily processing run (11:15 UTC).</div>` : "") + `
     <div class="controls">
       <input id="gSearch" placeholder="Search group or reason…" autocomplete="off">
       <select id="gOutcome">
@@ -213,6 +215,7 @@ async function openSeat(slug) {
         <option value="accepted">Accepted</option>
         <option value="auto">Auto-filtered (private, activity, buy/sell…)</option>
         <option value="ai">AI-eliminated</option>
+        <option value="raw">Collected – not assessed</option>
       </select>
       <span class="muted" id="gCount" style="align-self:center;font-size:12.5px"></span>
     </div>
@@ -228,7 +231,7 @@ const GCOLS = [["Group", "group"], ["Outcome", "outcome"], ["Members", "members"
 function renderGroups() {
   const q = document.getElementById("gSearch").value.trim().toLowerCase();
   const oc = document.getElementById("gOutcome").value;
-  const order = {accepted: 0, ai: 1, auto: 2};
+  const order = {accepted: 0, ai: 1, auto: 2, raw: 3};
   const [, key] = GCOLS[SORT.key];
   let rows = GROUPS.filter(g => (!oc || g.outcome === oc) && (!q || g.group.toLowerCase().includes(q) || g.reason.toLowerCase().includes(q)));
   rows.sort((a, b) => {
