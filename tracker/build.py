@@ -92,6 +92,32 @@ def alerts(log, loop, rows):
     return out
 
 
+def daily_alerts(path=HERE / "logs/daily.log"):
+    """Problems from the last `update.sh --daily` run (prep / sync / archive),
+    and a warning if it hasn't run for over 26 h. Only where that log exists
+    (the machine running the daily job)."""
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    starts = [i for i, l in enumerate(lines) if l.startswith("=== ") and l.rstrip().endswith("--daily")]
+    if not starts:
+        return []
+    header, block = lines[starts[-1]], lines[starts[-1] + 1:]
+    out = []
+    try:
+        ran = datetime.strptime(" ".join(header.split()[1:3]), "%Y-%m-%d %H:%M:%S")
+        hours = (datetime.now() - ran).total_seconds() / 3600   # same machine, same clock
+        if hours > 26:
+            out.append(f"The daily job (prep, processing, archive) last ran {hours:.0f} h ago — check cron on cl1.")
+    except ValueError:
+        pass
+    problems = [l.strip() for l in block if "failed for:" in l or l.startswith("Traceback") or "RuntimeError" in l]
+    if problems:
+        out.append(f"Last daily run ({header.split()[1]}) had problems — they'll be retried next run; "
+                   "see tracker/logs/daily.log on cl1: " + " | ".join(dict.fromkeys(problems))[:600])
+    return out
+
+
 def today_plan(log):
     """e.g. "Today: up to 12 seats, 3 done" / "Today: rest day" (libby's clock = UTC)."""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -162,7 +188,7 @@ def main():
     (SITE / "data.json").write_text(json.dumps({
         "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "loop": loop,
-        "alerts": alerts(log, loop, rows),
+        "alerts": alerts(log, loop, rows) + daily_alerts(),
         "today": today_plan(log),
         "log": log[-8:],
         "seats": rows,
