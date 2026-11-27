@@ -3,7 +3,8 @@
 #   tracker/update.sh           build + deploy (hourly launchd job)
 #   tracker/update.sh --daily   first prep the next 30 unprepped seats (OpenRouter)
 #                               and sync + process newly scraped ones (OpenRouter),
-#                               then build + deploy (daily launchd job)
+#                               then build, archive to gs://cl-fb-ingest/libby/dec2026/,
+#                               deploy (daily launchd job)
 # Never promotes anything to Clacton-etc/groups/ (no Data365 spend).
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -22,4 +23,5 @@ if [[ "${1:-}" == "--daily" ]]; then
     [[ -s tracker/to_sync.txt ]] && ./batch_pipeline.sh sync --file tracker/to_sync.txt
 fi
 python3 tracker/build.py || exit 1
+[[ "${1:-}" == "--daily" ]] && python3 tracker/archive.py   # gs://cl-fb-ingest/libby/dec2026/
 (cd tracker && npx --yes wrangler@3 pages deploy site --project-name one-off-scrape --branch main --commit-dirty=true 2>&1 | tail -1)   # from tracker/ so functions/ (password) deploys
