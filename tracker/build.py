@@ -50,13 +50,46 @@ def libby_state():
 
 
 def last_events(log):
-    """slug -> (event, timestamp) for its latest START/DONE/FAIL/STOP line."""
+    """slug -> (event, timestamp, message) for its latest START/DONE/FAIL/STOP line."""
     ev = {}
     for line in log:
-        parts = line.split()
+        parts = line.split(maxsplit=4)
         if len(parts) >= 4 and parts[2] in ("START", "DONE", "FAIL", "STOP"):
-            ev[parts[3].rstrip(":")] = (parts[2], f"{parts[0]} {parts[1]}")
+            ev[parts[3].rstrip(":")] = (parts[2], f"{parts[0]} {parts[1]}", parts[4] if len(parts) > 4 else "")
     return ev
+
+
+def alerts(log, loop, rows):
+    """Problems worth a red banner on the site. libby's log clock is UTC."""
+    out = []
+    if any(r["status"] not in ("processed", "scraped") for r in rows) and loop != "running":
+        out.append("Scraper loop is NOT running on libby — nothing is being scraped. "
+                   "Restart: ssh libby, cd /home/pub/libby_download && nohup ./run_queue.sh >/dev/null 2>&1 &")
+    if not log:
+        return out
+    last = log[-1]
+    event = last.split()[2] if len(last.split()) > 2 else ""
+    if event == "STOP":
+        out.append("Scraper stopped: " + last)
+    elif event == "FAIL":
+        out.append("Last seat failed (the loop will retry it, up to 3 times): " + last)
+    elif event == "WAIT" and "not pushed" in last:
+        waits = 0
+        for line in reversed(log):
+            if " WAIT " not in line or "not pushed" not in line:
+                break
+            waits += 1
+        if waits >= 12:
+            out.append(f"Scraper has waited {waits * 10} min for the next seat to be pushed — prep is behind "
+                       "(run tracker/update.sh --daily on the Mac).")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        idle = (now - datetime.strptime(" ".join(last.split()[:2]), "%Y-%m-%d %H:%M:%S")).total_seconds() / 60
+    except ValueError:
+        idle = 0
+    if loop == "running" and event not in ("QUIET", "FINISHED") and 9 <= now.hour < 22 and idle > 90:
+        out.append(f"No scraper activity for {idle:.0f} min — it may be stuck. Check queue_logs/ on libby and VNC (:2).")
+    return out
 
 
 def outcome(r):
@@ -83,7 +116,7 @@ def main():
     rows, to_prep, to_sync = [], [], []
     for s in seats:
         slug, name = s["slug"], s["name"]
-        ev, ev_at = events.get(slug, ("", ""))
+        ev, ev_at, ev_msg = events.get(slug, ("", "", ""))
         g = by_seat.get(name)
         local_scraped = (SCRAPED / f"{slug}_search_targets.csv").exists()
         if g is not None:
@@ -100,7 +133,8 @@ def main():
             status = "queued"
 
         row = {"rank": int(s["rank"]), "name": name, "slug": slug, "majority": int(s["majority"]),
-               "status": status, "at": ev_at if ev in ("DONE", "START", "FAIL", "STOP") else ""}
+               "status": status, "at": ev_at,
+               "note": ev_msg if status in ("failed", "stopped") else ""}
         if g is not None:
             oc = g.apply(outcome, axis=1)
             row.update(accepted=int((oc == "accepted").sum()), rejected=int((oc != "accepted").sum()))
@@ -118,6 +152,7 @@ def main():
     (SITE / "data.json").write_text(json.dumps({
         "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "loop": loop,
+        "alerts": alerts(log, loop, rows),
         "log": log[-8:],
         "seats": rows,
     }, ensure_ascii=False), encoding="utf-8")

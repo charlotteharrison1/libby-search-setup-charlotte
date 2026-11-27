@@ -7,10 +7,11 @@
 # Never promotes anything to Clacton-etc/groups/ (no Data365 spend).
 set -uo pipefail
 cd "$(dirname "$0")/.."
-export PATH="/usr/local/bin:/opt/miniconda3/bin:/usr/bin:/bin:$PATH"   # launchd's PATH is bare
+export PATH="/opt/miniconda3/bin:/usr/local/bin:/usr/bin:/bin:$PATH"   # launchd's PATH is bare; miniconda = the pipeline's python
 export CLOUDFLARE_ACCOUNT_ID=7e01cfb7a22c58237cf50fffdf0b6a4f          # Campaign Lab
 
 LOCK=tracker/.update.lock
+find "$LOCK" -maxdepth 0 -mmin +360 -exec rmdir {} \; 2>/dev/null   # stale lock from a killed run
 mkdir "$LOCK" 2>/dev/null || { echo "$(date '+%F %T') another update is running — skipping"; exit 0; }
 trap 'rmdir "$LOCK"' EXIT
 
@@ -21,4 +22,4 @@ if [[ "${1:-}" == "--daily" ]]; then
     [[ -s tracker/to_sync.txt ]] && ./batch_pipeline.sh sync --file tracker/to_sync.txt
 fi
 python3 tracker/build.py || exit 1
-npx --yes wrangler@3 pages deploy tracker/site --project-name one-off-scrape --branch main --commit-dirty=true 2>&1 | tail -1
+(cd tracker && npx --yes wrangler@3 pages deploy site --project-name one-off-scrape --branch main --commit-dirty=true 2>&1 | tail -1)   # from tracker/ so functions/ (password) deploys

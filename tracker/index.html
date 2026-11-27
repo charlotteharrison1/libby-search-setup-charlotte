@@ -67,6 +67,15 @@
   .st-processed { color: var(--ok); } .st-scraped { color: var(--info); } .st-scraping { color: var(--amber); }
   .st-failed, .st-stopped { color: var(--red); } .st-pushed, .st-prepared, .st-queued { color: var(--muted); }
   .tick { color: var(--ok); font-weight: 700; }
+  .alerts { display: none; margin-bottom: 14px; padding: 12px 14px; border-radius: 8px;
+            border: 1px solid var(--red); background: color-mix(in srgb, var(--red) 9%, var(--card)); }
+  .alerts.on { display: block; }
+  .alerts h3 { margin: 0 0 4px; font-size: 14px; color: var(--red); }
+  .alerts ul { margin: 0; padding-left: 18px; }
+  .alerts li { margin: 3px 0; word-break: break-word; }
+  #seatBody tr.bad { background: color-mix(in srgb, var(--red) 8%, transparent); }
+  #seatBody tr.bad td:first-child { box-shadow: inset 3px 0 var(--red); }
+  .note { display: block; color: var(--red); font-size: 11.5px; margin-top: 2px; white-space: normal; }
   .muted { color: var(--muted); }
 
   .review-head { padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -88,6 +97,8 @@
 <div class="wrap">
   <h1>&gt; one-off scrape</h1>
   <div class="sub">Every Labour seat, ranked by 2024 majority (largest first). Click a seat to review its accepted and rejected groups. <span id="built"></span></div>
+
+  <div class="alerts" id="alerts" role="alert"><h3>⚠ Needs attention</h3><ul id="alertList"></ul></div>
 
   <div class="card status">
     <div class="loop" id="loop"></div>
@@ -130,6 +141,16 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const fmt = n => n === "" || n == null ? "" : Number(n).toLocaleString("en-GB");
 let DATA, SEL = null, GROUPS = [], SORT = {key: 1, dir: 1};
 
+function renderAlerts() {
+  const list = (DATA.alerts || []).map(esc);  // every entry below is already-safe HTML
+  const ageH = (Date.now() - new Date(DATA.built)) / 36e5;
+  if (ageH > 3) list.push(`This tracker hasn't updated for ${Math.floor(ageH)} hours — the Mac that publishes it may be asleep or offline, so the status below may be out of date.`);
+  const bad = DATA.seats.filter(r => r.status === "failed" || r.status === "stopped");
+  if (bad.length) list.push(`${bad.length} seat${bad.length > 1 ? "s" : ""} flagged: ${bad.map(r => esc(r.name)).join(", ")} — see the red rows below.`);
+  document.getElementById("alertList").innerHTML = list.map(a => `<li>${a}</li>`).join("");
+  document.getElementById("alerts").classList.toggle("on", list.length > 0);
+}
+
 function renderStatus() {
   const s = DATA.seats, n = s.length;
   const loop = document.getElementById("loop");
@@ -159,9 +180,9 @@ function renderSeats() {
   const st = document.getElementById("statusFilter").value;
   const rows = DATA.seats.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!st || r.status === st));
   document.getElementById("seatBody").innerHTML = rows.map(r => `
-    <tr data-slug="${r.slug}" class="${r.slug === SEL ? "sel" : ""}">
+    <tr data-slug="${r.slug}" class="${r.slug === SEL ? "sel" : ""} ${r.note ? "bad" : ""}">
       <td class="num muted">${r.rank}</td>
-      <td>${r.status === "processed" ? '<span class="tick">✓</span> ' : ""}${esc(r.name)}</td>
+      <td>${r.status === "processed" ? '<span class="tick">✓</span> ' : ""}${esc(r.name)}${r.note ? `<span class="note">${esc(r.note)}</span>` : ""}</td>
       <td class="num">${fmt(r.majority)}</td>
       <td><span class="pill st-${r.status}" title="${esc(r.at)}">${STATUS[r.status].label}</span></td>
       <td class="num">${r.accepted ?? ""}</td>
@@ -175,7 +196,7 @@ async function openSeat(slug) {
   SEL = slug; history.replaceState(null, "", "#" + slug); renderSeats();
   const box = document.getElementById("review");
   const head = `<div class="review-head"><h2>${esc(seat.name)}</h2>
-    <div class="muted">Rank ${seat.rank} · majority ${fmt(seat.majority)} · <span class="st-${seat.status}">${STATUS[seat.status].label}</span>${seat.at ? " · " + esc(seat.at) : ""}</div></div>`;
+    <div class="muted">Rank ${seat.rank} · majority ${fmt(seat.majority)} · <span class="st-${seat.status}">${STATUS[seat.status].label}</span>${seat.at ? " · " + esc(seat.at) : ""}</div>${seat.note ? `<span class="note">${esc(seat.note)}</span>` : ""}</div>`;
   if (seat.status !== "processed") {
     box.innerHTML = head + `<div class="empty">No groups to review yet — this seat hasn't been processed.</div>`;
     return;
@@ -238,7 +259,7 @@ document.getElementById("statusFilter").onchange = renderSeats;
 document.getElementById("seatBody").onclick = e => { const tr = e.target.closest("tr[data-slug]"); if (tr) openSeat(tr.dataset.slug); };
 
 fetch("data.json", {cache: "no-store"}).then(r => r.json()).then(d => {
-  DATA = d; renderStatus(); renderSeats();
+  DATA = d; renderAlerts(); renderStatus(); renderSeats();
   if (location.hash) openSeat(location.hash.slice(1));
 });
 </script>

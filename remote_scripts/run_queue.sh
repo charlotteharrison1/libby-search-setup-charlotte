@@ -58,22 +58,52 @@ while true; do
     slug="$(sed -n 's/^Next: //p' <<<"$out")"
     data="constituencies/$slug/data/${slug}_search_targets.csv"
 
+    # Never two Chromes on one profile (e.g. a manual run from the control centre).
+    if pgrep -f "script.py --params" >/dev/null; then
+        log "WAIT another script.py is running — retry in 5 min"; sleep 300; continue
+    fi
+
+    seatlog="queue_logs/$slug.log"; touch "$seatlog"
+    offset=$(( $(wc -c < "$seatlog") + 1 ))
     log "START $slug"
-    echo | DISPLAY=:2 python3 script.py --params clacton.json >> "queue_logs/$slug.log" 2>&1
+    echo | DISPLAY=:2 python3 script.py --params clacton.json >> "$seatlog" 2>&1
     rc=$?
 
-    # searches / not-yet-processed / searches that found groups
-    read -r total todo hits < <(python3 - "$data" <<'PY' 2>/dev/null || echo "0 0 0"
+    # Facebook block / error pages this run (script.py's page_loaded_ok markers).
+    # It skips its sleep on those, so stop at once rather than retry into a block.
+    if tail -c +"$offset" "$seatlog" | grep -q "Page did not seem to load ok"; then
+        log "STOP $slug: Facebook returned a block/error page — check the account over VNC (:2) before restarting"
+        exit 2
+    fi
+
+    # searches / not-yet-processed / found groups / longest run of empty searches.
+    # A real search is empty 0.6% of the time and never twice running, so 3+
+    # empty in a row = checkpoint or silent block: those rows go back to
+    # unprocessed (retried on restart) and the loop stops.
+    read -r total todo hits streak < <(python3 - "$data" <<'PY' 2>/dev/null || echo "0 0 0 0"
 import sys, pandas as pd
-d = pd.read_csv(sys.argv[1])
-d = d[d.search_string.apply(lambda s: isinstance(s, str))]
+path = sys.argv[1]
+d = pd.read_csv(path)
+real = d.search_string.apply(lambda s: isinstance(s, str))
 done = d.processed.astype(str).str.lower().eq("true")
-print(len(d), int((~done).sum()), int(d.groups.notna().sum()))
+empty = real & done & d.groups.isna()
+runs, run, best = [], [], 0
+for i in d.index:
+    if empty[i]: run.append(i)
+    else:
+        if len(run) >= 3: runs += run
+        run = []
+    best = max(best, len(run))
+if len(run) >= 3: runs += run
+if runs:
+    d.loc[runs, "processed"] = False
+    d.to_csv(path, index=False)
+print(int(real.sum()), int((real & ~d.processed.astype(str).str.lower().eq("true")).sum()), int((real & d.groups.notna()).sum()), best)
 PY
 )
 
-    if (( total > 0 && hits == 0 )); then
-        log "STOP $slug: 0 of $total searches found groups — likely logged out / checkpoint"
+    if (( streak >= 3 )); then
+        log "STOP $slug: $streak empty searches in a row — likely checkpoint/block; check the account over VNC (:2), those searches will be retried"
         exit 2
     fi
     if (( rc == 0 && total > 0 && todo == 0 )); then
