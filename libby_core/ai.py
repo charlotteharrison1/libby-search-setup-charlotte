@@ -13,6 +13,7 @@ compatible, so the only difference from plain OpenAI is the ``base_url`` and the
 
 import concurrent.futures
 import logging
+import time
 
 import openai
 import pandas as pd
@@ -53,18 +54,23 @@ def iterate_df_rows(
     """Call the LLM once per row and store the reply in ``response_column``.
 
     ``get_prompt(row)`` turns a row into a prompt string. Rows are processed
-    concurrently. Returns a copy of ``df`` with the replies added; rows that
-    error out are left blank.
+    concurrently. Each failed call is retried twice (after 5 s, then 15 s) to
+    ride out network blips and rate limits. Returns a copy of ``df`` with the
+    replies added; rows that still error out are left blank — callers that
+    must not save partial results check for that (see assessment.assess_groups).
     """
     df = df.copy()
 
     def process_row(index, row):
-        try:
-            prompt = get_prompt(row)
-            return index, get_llm_text_response(prompt, model=model, max_tokens=max_tokens)
-        except Exception as e:
-            logger.error("Error processing row %s: %s", index, e)
-            return index, None
+        for attempt, wait in enumerate((5, 15, None), start=1):
+            try:
+                prompt = get_prompt(row)
+                return index, get_llm_text_response(prompt, model=model, max_tokens=max_tokens)
+            except Exception as e:
+                logger.error("Error processing row %s (attempt %d/3): %s", index, attempt, e)
+                if wait is None:
+                    return index, None
+                time.sleep(wait)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [executor.submit(process_row, i, row) for i, row in df.iterrows()]

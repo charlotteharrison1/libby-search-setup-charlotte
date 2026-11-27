@@ -499,10 +499,11 @@ def _kept_rows(
     """One group_log record (accepted="Y") per group that survived every
     filter, with a reason built from its final AI verdict — noting when
     that verdict came from a local --about re-check rather than the
-    first-pass assessment, and flagging the rare case where the AI call
-    itself never returned a verdict at all (libby_core.ai.iterate_df_rows
-    leaves a failed row's response blank rather than retrying or dropping
-    it, so it would otherwise survive silently with no explanation).
+    first-pass assessment. (A blank verdict — the AI call never returned —
+    can no longer reach here: iterate_df_rows retries, and assess_groups now
+    fails the whole run if any row is still blank, so the area is retried
+    rather than accepted unassessed. The branch below is kept only for old
+    log rows' wording.)
 
     A kept "Unsure" here can only mean no About-context was ever available
     for it — an Unsure verdict reached WITH real About-context (cached or

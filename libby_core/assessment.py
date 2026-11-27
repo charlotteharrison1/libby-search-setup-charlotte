@@ -103,4 +103,15 @@ def assess_groups(
     if response_column not in df_result.columns:
         df_result[response_column] = None
 
+    # A blank verdict is neither "No" nor "Unsure", so the pipelines would keep
+    # (accept) the group unassessed and mark the area done. Fail the whole run
+    # instead, so nothing partial is saved and the area gets retried
+    # (batch_pipeline.sh sync only records a pull once the pipeline succeeds).
+    missing = df_result[response_column].isna() | df_result[response_column].astype(str).str.strip().eq("")
+    if len(df_result) and missing.any():
+        raise RuntimeError(
+            f"{int(missing.sum())} of {len(df_result)} groups got no AI answer after retries "
+            "(API errors — e.g. OpenRouter credit/limit); not saving a partial assessment"
+        )
+
     return df_result
