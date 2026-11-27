@@ -38,3 +38,4 @@ tracker/logs/
 tracker/to_prep.txt
 tracker/to_sync.txt
 tracker/.update.lock/
+tracker/local.env

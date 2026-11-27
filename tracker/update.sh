@@ -10,6 +10,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/miniconda3/bin:/usr/local/bin:/usr/bin:/bin:$PATH"   # launchd's PATH is bare; miniconda = the pipeline's python
 export CLOUDFLARE_ACCOUNT_ID=7e01cfb7a22c58237cf50fffdf0b6a4f          # Campaign Lab
+# Per-machine overrides (e.g. on cl1: venv/node PATH, CLOUDFLARE_API_TOKEN,
+# CL_GCS_CONFIG, CLACTON_INPUTS_DIR). Gitignored; absent on the Mac.
+[[ -f tracker/local.env ]] && source tracker/local.env
 
 LOCK=tracker/.update.lock
 find "$LOCK" -maxdepth 0 -mmin +360 -exec rmdir {} \; 2>/dev/null   # stale lock from a killed run
