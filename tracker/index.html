@@ -157,6 +157,7 @@ function renderStatus() {
   loop.className = "loop " + DATA.loop;
   const last = DATA.log[DATA.log.length - 1] || "";
   loop.innerHTML = `<span class="dot"></span>Scraper ${DATA.loop === "running" ? "running" : "NOT running"}` +
+    (DATA.today ? ` <span style="font-weight:400">· ${esc(DATA.today)}</span>` : "") +
     (last ? ` <span class="muted" style="font-weight:400">— last: ${esc(last)}</span>` : "");
   document.getElementById("log").textContent = DATA.log.join("\n");
   document.getElementById("built").textContent = `Updated ${new Date(DATA.built).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}.`;

@@ -5,11 +5,14 @@
 #
 # Unattended scrape loop over queue.txt (see pick_next_scrape_target.sh's
 # queue mode): pick next -> script.py -> check -> random 10-40 min gap -> repeat.
+# Pace (to keep the Facebook account safe): random 10-14 seats a day, ~2 random
+# rest days a week (never two running), random daily start/stop times.
 # One line per event in queue_progress.log (the tracker site reads it);
 # script.py's own output goes to queue_logs/<slug>.log.
 #
 # Stops by itself (no .done written) when a seat looks like a logout or
-# checkpoint: every search returned zero groups. Also stops after 3 failed
+# checkpoint: a Facebook block/error page, or 3+ empty searches in a row
+# (those searches are reset and retried on restart). Also stops after 3 failed
 # attempts at the same seat. Fix the login over VNC (:2), then restart:
 #   cd /home/pub/libby_download && nohup ./run_queue.sh >/dev/null 2>&1 &
 # Stop it:  pkill -f run_queue.sh; pkill -f "script.py --params clacton.json"
@@ -28,25 +31,50 @@ log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 # sleep). A seat takes 10-25 min, so it normally ends before script.py's own
 # fixed 22:00 stop — that stays only as a backstop.
 STOP_AT=$((1200 + RANDOM % 91)); WAKE_AT=$((450 + RANDOM % 91))
+hhmm() { printf '%02d:%02d' $(($1 / 60)) $(($1 % 60)); }
+minutes_now() { echo $(( 10#$(date +%H) * 60 + 10#$(date +%M) )); }
+
+sleep_until_tomorrow() {   # $1 = why
+    local now; now=$(minutes_now)
+    WAKE_AT=$((450 + RANDOM % 91)); STOP_AT=$((1200 + RANDOM % 91))   # tomorrow's window
+    log "QUIET ($1) — waking tomorrow at $(hhmm $WAKE_AT), next stop after $(hhmm $STOP_AT)"
+    sleep $(( (1440 - now + WAKE_AT) * 60 + RANDOM % 60 ))
+}
+
 wait_for_daytime() {
-    local now secs
-    now=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
+    local now; now=$(minutes_now)
     if (( now >= STOP_AT )); then
-        WAKE_AT=$((450 + RANDOM % 91)); STOP_AT=$((1200 + RANDOM % 91))   # tomorrow's window
-        secs=$(( (1440 - now + WAKE_AT) * 60 + RANDOM % 60 ))
+        sleep_until_tomorrow "evening"
     elif (( now < WAKE_AT )); then
-        secs=$(( (WAKE_AT - now) * 60 + RANDOM % 60 ))
-    else
-        return
+        log "QUIET (early) — waking at $(hhmm $WAKE_AT), next stop after $(hhmm $STOP_AT)"
+        sleep $(( (WAKE_AT - now) * 60 + RANDOM % 60 ))
     fi
-    log "QUIET — waking at $(printf '%02d:%02d' $((WAKE_AT / 60)) $((WAKE_AT % 60))), next stop after $(printf '%02d:%02d' $((STOP_AT / 60)) $((STOP_AT % 60)))"
-    sleep "$secs"
+}
+
+# Today's plan, rolled once per day and kept in queue_day.txt so a restart
+# can't re-roll a rest day into a work day: "<date> <cap> <rest 0|1>".
+DAYFILE="$HERE/queue_day.txt"
+plan_today() {
+    local today d c r prev_rest=0
+    today=$(date +%F)
+    if [[ -f "$DAYFILE" ]] && read -r d c r < "$DAYFILE"; then
+        if [[ "$d" == "$today" ]]; then CAP=$c; REST=$r; return; fi
+        [[ "$d" == "$(date -d yesterday +%F)" && "$r" == 1 ]] && prev_rest=1
+    fi
+    CAP=$((10 + RANDOM % 5)); REST=0
+    (( !prev_rest && RANDOM % 7 < 2 )) && REST=1
+    echo "$today $CAP $REST" > "$DAYFILE"
+    (( REST )) && log "DAY $today: rest day" || log "DAY $today: up to $CAP seats"
 }
 
 log "LOOP started (pid $$)"
 last_slug=""; fails=0
 while true; do
     wait_for_daytime
+    plan_today
+    if (( REST )); then sleep_until_tomorrow "rest day"; continue; fi
+    done_today=$(grep -c "^$(date +%F) [0-9:]* DONE " "$LOG")
+    if (( done_today >= CAP )); then sleep_until_tomorrow "daily cap of $CAP seats reached"; continue; fi
 
     out="$(./pick_next_scrape_target.sh 2>&1)"; rc=$?
     case $rc in

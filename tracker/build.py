@@ -28,7 +28,7 @@ RANKED = ROOT / "uk/data/search_targets/labour_by_majority.tsv"
 SEARCH_TARGETS = ROOT / "uk/data/search_targets"
 SCRAPED = ROOT / "uk/data/scraped"
 GROUP_LOG = ROOT / "uk/output/group_log.csv"
-PREP_AHEAD = 30  # seats prepped per daily run; scraping does ~20-25 a day
+PREP_AHEAD = 30  # keep this many seats pushed and waiting; scraping does 10-14 a day on work days
 
 REMOTE = r"""cd /home/pub/libby_download
 for d in constituencies/*/; do s=$(basename "$d"); [ -f "$d${s}_search_targets.csv" ] && echo "P $s"; [ -f "${d}data/.done" ] && echo "D $s"; done
@@ -92,6 +92,16 @@ def alerts(log, loop, rows):
     return out
 
 
+def today_plan(log):
+    """e.g. "Today: up to 12 seats, 3 done" / "Today: rest day" (libby's clock = UTC)."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    plan = next((l.split(": ", 1)[1] for l in reversed(log) if l.startswith(today) and " DAY " in l), "")
+    if not plan:
+        return ""
+    done = sum(1 for l in log if l.startswith(today) and " DONE " in l)
+    return f"Today: {plan}" + ("" if plan == "rest day" else f", {done} done")
+
+
 def outcome(r):
     if r["accepted"] == "Y":
         return "accepted"
@@ -153,14 +163,16 @@ def main():
         "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "loop": loop,
         "alerts": alerts(log, loop, rows),
+        "today": today_plan(log),
         "log": log[-8:],
         "seats": rows,
     }, ensure_ascii=False), encoding="utf-8")
-    (HERE / "to_prep.txt").write_text("".join(f"{n}\n" for n in to_prep[:PREP_AHEAD]))
+    waiting = sum(r["status"] == "pushed" for r in rows)
+    (HERE / "to_prep.txt").write_text("".join(f"{n}\n" for n in to_prep[:max(0, PREP_AHEAD - waiting)]))
     (HERE / "to_sync.txt").write_text("".join(f"{n}\n" for n in to_sync))
 
     counts = pd.Series([r["status"] for r in rows]).value_counts().to_dict()
-    print(f"built {SITE}: {counts}; loop {loop}; to_prep {min(len(to_prep), PREP_AHEAD)}; to_sync {len(to_sync)}")
+    print(f"built {SITE}: {counts}; loop {loop}; to_prep {max(0, min(len(to_prep), PREP_AHEAD - waiting))}; to_sync {len(to_sync)}")
 
 
 if __name__ == "__main__":
