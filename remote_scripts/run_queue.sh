@@ -96,6 +96,14 @@ while true; do
     log "START $slug"
     echo | DISPLAY=:2 python3 script.py --params clacton.json >> "$seatlog" 2>&1
     rc=$?
+    # A frozen Chrome can outlive script.py and keep the profile locked, so every
+    # retry fails with "user data directory is already in use" (Leeds NE, Nov 2026).
+    # Close any left over; [e] stops the pattern matching this script's own pkill.
+    if pgrep -f "user-data-dir=$PWD/chrome-profil[e]" >/dev/null; then
+        pkill -f "user-data-dir=$PWD/chrome-profil[e]"; sleep 5
+        pkill -9 -f "user-data-dir=$PWD/chrome-profil[e]"
+        log "CLEANUP closed a leftover Chrome after $slug"
+    fi
 
     # Facebook block / error pages this run (script.py's page_loaded_ok markers).
     # It skips its sleep on those, so stop at once rather than retry into a block.
