@@ -21,7 +21,7 @@ from libby_core import ai, prompts
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "google/gemini-2.5-pro-preview:online"
+DEFAULT_MODEL = "google/gemini-3.1-pro-preview:online"  # 2.5-pro-preview retired by OpenRouter, Dec 2026
 DEFAULT_MAX_TOKENS = 20_000
 
 DEFAULT_PROMPT_TEMPLATE = (
